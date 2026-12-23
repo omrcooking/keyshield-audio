@@ -128,7 +128,11 @@ def _print_banner(config: SynthConfig, backend: str | None = None) -> None:
 def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int:
     import threading
 
-    _print_banner(synth.config, backend or "auto")
+    # Fail fast if no audio backend is available so we never falsely report shield ON
+    probe_player = MaskPlayer(synth, backend=backend)
+    resolved_backend = probe_player.backend
+
+    _print_banner(synth.config, resolved_backend)
     print("Controls: [Enter] = Toggle masking on/off | [q + Enter] = Quit\n")
 
     active_player: MaskPlayer | None = None
@@ -142,7 +146,7 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
                 break
 
             if active_player is None:
-                active_player = MaskPlayer(synth, backend=backend)
+                active_player = MaskPlayer(synth, backend=resolved_backend)
                 active_thread = threading.Thread(target=active_player.run, daemon=True)
                 active_thread.start()
                 print("  -> Acoustic masking started. Safe to type sensitive credentials.")
@@ -178,11 +182,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.analyze_file:
-        print(format_report(analyze_wav(args.analyze_file)))
-        return 0
+        try:
+            print(format_report(analyze_wav(args.analyze_file)))
+            return 0
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
     if not 0.0 <= args.volume <= 1.0:
         parser.error("--volume must be between 0.0 and 1.0.")
+
+    if args.duration is not None and args.duration <= 0:
+        parser.error("--duration must be greater than 0.")
 
     config = SynthConfig(
         sample_rate=args.sample_rate,
@@ -199,7 +210,11 @@ def main(argv: list[str] | None = None) -> int:
         _print_banner(config)
         print(f"Generating masking file: {args.export} ({duration:.1f} s)...")
         t0 = time.monotonic()
-        synth.export_wav(args.export, duration_seconds=duration)
+        try:
+            synth.export_wav(args.export, duration_seconds=duration)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
         dt = time.monotonic() - t0
         print(f"Done ({dt:.2f} s): {args.export}")
         if args.analyze:
