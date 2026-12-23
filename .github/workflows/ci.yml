@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+  python:
+    name: Python / ${{ matrix.os }} / ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -26,7 +26,30 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Run unit tests
-        run: python -m unittest -v test_keyshield.py
+        run: python -W error::ResourceWarning -m unittest -v test_keyshield.py
 
       - name: Smoke test CLI export & acoustic analyzer
         run: python keyshield.py --export smoke_test.wav --duration 3 --intensity high --analyze
+
+  rust:
+    name: Rust / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run cargo test
+        working-directory: rust
+        run: cargo test --verbose
+
+      - name: Build release binary & smoke test
+        working-directory: rust
+        run: cargo build --release && cargo run --release -- --export smoke_rs.wav --duration 3 --intensity high --analyze
