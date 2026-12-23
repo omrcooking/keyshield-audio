@@ -75,7 +75,7 @@ def _build_play_command(backend: str, wav_path: str) -> list[str]:
         return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", wav_path]
     if backend == "play":
         return ["play", "-q", wav_path]
-    raise ValueError(f"Desteklenmeyen ses arka ucu: {backend}")
+    raise ValueError(f"Unsupported audio backend: {backend}")
 
 
 class MaskPlayer:
@@ -93,16 +93,16 @@ class MaskPlayer:
         if backend is None:
             if not available:
                 raise RuntimeError(
-                    "Sistemde kullanılabilir ses oynatma aracı bulunamadı. "
-                    "Lütfen 'sounddevice' kurun (pip install sounddevice) veya "
-                    "--export dosya.wav seçeneğiyle ses dosyası oluşturun."
+                    "No usable audio playback backend found on this system. "
+                    "Install 'sounddevice' (pip install sounddevice) or use "
+                    "--export file.wav to generate a masking audio file."
                 )
             self.backend = available[0]
         else:
             if backend not in available:
                 raise RuntimeError(
-                    f"Seçilen ses arka ucu bulunamadı: {backend}. "
-                    f"Mevcut olanlar: {', '.join(available) or 'yok'}"
+                    f"Selected audio backend not found: {backend}. "
+                    f"Available: {', '.join(available) or 'none'}"
                 )
             self.backend = backend
 

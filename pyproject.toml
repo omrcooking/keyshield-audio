@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keyshield-audio"
+version = "1.0.0"
+description = "Zero-dependency acoustic masking defense against AI keystroke side-channel attacks."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+keywords = [
+    "security",
+    "privacy",
+    "cybersecurity",
+    "acoustic-side-channel",
+    "keystroke-inference",
+    "audio-masking",
+    "cli",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.urls]
+Homepage = "https://github.com/omrcooking/keyshield-audio"
+Repository = "https://github.com/omrcooking/keyshield-audio"
+Issues = "https://github.com/omrcooking/keyshield-audio/issues"
+
+[project.scripts]
+keyshield = "keyshield:main"
+
+[tool.setuptools]
+py-modules = ["keyshield", "synth", "player", "analyze"]

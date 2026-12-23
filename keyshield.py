@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""KeyShield Audio — Akustik klavye dinleme (keystroke side-channel) engelleyici.
+"""KeyShield Audio — Acoustic keystroke side-channel defense.
 
-Gerçek klavye tuşlarını kesinlikle OKUMAZ veya KAYDETMEZ (sıfır keylogger riski).
-Hoparlörden tekrar etmeyen, kriptografik olarak rastgeleleştirilmiş pembe gürültü
-ve sahte klavye tıklama sesleri yayarak yapay zeka modellerinin tuş seslerinden
-şifre veya metin çıkarmasını zorlaştırır.
+NEVER reads, hooks, or logs real keyboard input (zero keylogger risk).
+Plays non-repeating, CSPRNG-randomized pink masking noise and procedural decoy
+keystroke audio through your speakers to disrupt deep-learning acoustic
+keystroke inference attacks.
 """
 
 from __future__ import annotations
@@ -22,106 +22,106 @@ from synth import AcousticMaskSynthesizer, SynthConfig
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="keyshield",
-        description="Klavye sesinden şifre okuyan AI saldırılarına karşı akustik maskeleme aracı.",
+        description="Defend against AI acoustic keystroke side-channel attacks with non-repeating audio masking.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Örnek kullanım:\n"
-            "  python3 keyshield.py                            # Varsayılan hibrit koruma (Ctrl+C ile durdur)\n"
-            "  python3 keyshield.py --intensity high           # Yoğun maskeleme\n"
-            "  python3 keyshield.py --mode decoy --profile laptop  # Sadece sahte laptop tuş sesleri\n"
-            "  python3 keyshield.py --duration 15              # 15 saniyelik şifre girişi koruması\n"
+            "Examples:\n"
+            "  python3 keyshield.py                              # Default hybrid masking (Ctrl+C to stop)\n"
+            "  python3 keyshield.py --intensity high             # Stronger masking\n"
+            "  python3 keyshield.py --mode decoy --profile laptop  # Decoy laptop keystrokes only\n"
+            "  python3 keyshield.py --duration 15                # 15-second protected password entry\n"
             "  python3 keyshield.py --export mask.wav --duration 10 --analyze\n"
-            "  python3 keyshield.py --interactive              # Enter ile aç/kapat modu\n"
+            "  python3 keyshield.py --interactive                # Press Enter to toggle protection on/off\n"
         ),
     )
     parser.add_argument(
         "--mode",
         choices=("hybrid", "decoy", "noise"),
         default="hybrid",
-        help="Maskeleme modu: hybrid (pembe gürültü + sahte tuş), decoy (sadece sahte tuş), noise (sadece gürültü).",
+        help="Masking mode: hybrid (pink noise + decoy clicks), decoy (decoy clicks only), noise (shaped noise only).",
     )
     parser.add_argument(
         "--profile",
         choices=("mixed", "mechanical", "laptop", "membrane"),
         default="mixed",
-        help="Sahte klavye ses profili (varsayılan: mixed).",
+        help="Synthetic decoy keyboard sound profile (default: mixed).",
     )
     parser.add_argument(
         "--intensity",
         choices=("low", "medium", "high", "paranoid"),
         default="medium",
-        help="Koruma yoğunluğu (varsayılan: medium).",
+        help="Masking intensity preset (default: medium).",
     )
     parser.add_argument(
         "--volume",
         type=float,
         default=0.70,
-        help="Ses seviyesi 0.0 - 1.0 arası (varsayılan: 0.70).",
+        help="Output volume from 0.0 to 1.0 (default: 0.70).",
     )
     parser.add_argument(
         "--duration",
         type=float,
         default=None,
-        help="Saniye cinsinden çalışma süresi (belirtilmezse durdurulana kadar çalışır).",
+        help="Run duration in seconds (runs until stopped if omitted).",
     )
     parser.add_argument(
         "--sample-rate",
         type=int,
         default=44100,
         choices=(22050, 44100, 48000),
-        help="Örnekleme hızı (varsayılan: 44100 Hz).",
+        help="Audio sample rate in Hz (default: 44100).",
     )
     parser.add_argument(
         "--mono",
         action="store_true",
-        help="Stereo yerine mono ses üret.",
+        help="Generate mono instead of stereo audio.",
     )
     parser.add_argument(
         "--backend",
         type=str,
         default=None,
-        help="Kullanılacak ses arka ucu (örn: sounddevice, pw-play, paplay, aplay, afplay, winsound).",
+        help="Audio backend to use (e.g., sounddevice, pw-play, paplay, aplay, afplay, winsound).",
     )
     parser.add_argument(
         "--list-backends",
         action="store_true",
-        help="Sistemde bulunan ses oynatma araçlarını listele ve çık.",
+        help="List available audio playback backends and exit.",
     )
     parser.add_argument(
         "--export",
         type=str,
         default=None,
-        help="Hoparlörde çalmak yerine belirtilen WAV dosyasına kaydet.",
+        help="Save generated masking audio to a WAV file instead of playing it.",
     )
     parser.add_argument(
         "--analyze",
         action="store_true",
-        help="--export veya --analyze-file sonrasında frekans bandı analiz raporu yazdır.",
+        help="Print a frequency-band acoustic analysis report after --export.",
     )
     parser.add_argument(
         "--analyze-file",
         type=str,
         default=None,
-        help="Var olan bir WAV dosyasını analiz edip çık.",
+        help="Analyze an existing 16-bit PCM WAV file and exit.",
     )
     parser.add_argument(
         "--interactive",
         action="store_true",
-        help="Şifre girmeden önce Enter'a basıp maskelemeyi başlat/durdur.",
+        help="Toggle acoustic masking on/off by pressing Enter before typing sensitive input.",
     )
     return parser
 
 
 def _print_banner(config: SynthConfig, backend: str | None = None) -> None:
-    print("┌────────────────────────────────────────────────────────┐")
-    print("│  KeyShield Audio — Akustik Klavye Koruması Aktif       │")
-    print("└────────────────────────────────────────────────────────┘")
-    print(f"  Mod / Profil : {config.mode} / {config.profile}")
-    print(f"  Yoğunluk     : {config.intensity}  |  Ses: %{int(config.volume * 100)}")
-    print(f"  Format       : {config.sample_rate} Hz, {'Mono' if config.channels == 1 else 'Stereo'}")
+    print("+--------------------------------------------------------+")
+    print("|  KeyShield Audio — Acoustic Keystroke Defense Active   |")
+    print("+--------------------------------------------------------+")
+    print(f"  Mode / Profile : {config.mode} / {config.profile}")
+    print(f"  Intensity      : {config.intensity}  |  Volume: {int(config.volume * 100)}%")
+    print(f"  Format         : {config.sample_rate} Hz, {'Mono' if config.channels == 1 else 'Stereo'}")
     if backend:
-        print(f"  Ses Motoru   : {backend}")
-    print("  Gizlilik     : Gerçek klavye tuşları okunmaz / kaydedilmez.")
+        print(f"  Audio Backend  : {backend}")
+    print("  Privacy        : Zero keylogging — real keystrokes are never read.")
     print()
 
 
@@ -129,30 +129,30 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
     import threading
 
     _print_banner(synth.config, backend or "auto")
-    print("Kullanım: [Enter] = Maskelemeyi başlat/durdur | [q + Enter] = Çıkış\n")
+    print("Controls: [Enter] = Toggle masking on/off | [q + Enter] = Quit\n")
 
     active_player: MaskPlayer | None = None
     active_thread: threading.Thread | None = None
 
     try:
         while True:
-            prompt = "[KORUMA AÇIK] Durdurmak için Enter: " if active_player else "[KORUMA KAPALI] Başlatmak için Enter: "
+            prompt = "[SHIELD ON]  Press Enter to stop: " if active_player else "[SHIELD OFF] Press Enter to start: "
             cmd = input(prompt).strip().lower()
-            if cmd in ("q", "quit", "exit", "cik"):
+            if cmd in ("q", "quit", "exit"):
                 break
 
             if active_player is None:
                 active_player = MaskPlayer(synth, backend=backend)
                 active_thread = threading.Thread(target=active_player.run, daemon=True)
                 active_thread.start()
-                print("  -> Akustik maskeleme başlatıldı. Şimdi şifrenizi güvenle girebilirsiniz.")
+                print("  -> Acoustic masking started. Safe to type sensitive credentials.")
             else:
                 active_player.stop()
                 if active_thread is not None:
                     active_thread.join(timeout=3.0)
                 active_player = None
                 active_thread = None
-                print("  -> Akustik maskeleme durduruldu.")
+                print("  -> Acoustic masking stopped.")
     except (KeyboardInterrupt, EOFError):
         print()
     finally:
@@ -161,7 +161,7 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
             if active_thread is not None:
                 active_thread.join(timeout=3.0)
 
-    print("KeyShield Audio kapatıldı.")
+    print("KeyShield Audio closed.")
     return 0
 
 
@@ -172,9 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.list_backends:
         backends = detect_backends()
         if backends:
-            print("Kullanılabilir ses arka uçları:", ", ".join(backends))
+            print("Available audio backends:", ", ".join(backends))
         else:
-            print("Kullanılabilir ses arka ucu bulunamadı. (--export ile WAV üretebilirsiniz)")
+            print("No audio playback backends found. (Use --export to generate a WAV file.)")
         return 0
 
     if args.analyze_file:
@@ -182,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not 0.0 <= args.volume <= 1.0:
-        parser.error("--volume 0.0 ile 1.0 arasında olmalıdır.")
+        parser.error("--volume must be between 0.0 and 1.0.")
 
     config = SynthConfig(
         sample_rate=args.sample_rate,
@@ -197,11 +197,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.export:
         duration = args.duration if args.duration is not None else 10.0
         _print_banner(config)
-        print(f"Maskeleme dosyası üretiliyor: {args.export} ({duration:.1f} sn)...")
+        print(f"Generating masking file: {args.export} ({duration:.1f} s)...")
         t0 = time.monotonic()
         synth.export_wav(args.export, duration_seconds=duration)
         dt = time.monotonic() - t0
-        print(f"Tamamlandı ({dt:.2f} sn): {args.export}")
+        print(f"Done ({dt:.2f} s): {args.export}")
         if args.analyze:
             print()
             print(format_report(analyze_wav(args.export)))
@@ -211,23 +211,23 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return _run_interactive(synth, args.backend)
         except RuntimeError as exc:
-            print(f"Hata: {exc}", file=sys.stderr)
+            print(f"Error: {exc}", file=sys.stderr)
             return 1
 
     try:
         player = MaskPlayer(synth, backend=args.backend)
     except RuntimeError as exc:
-        print(f"Hata: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     _print_banner(config, player.backend)
     if args.duration is not None:
-        print(f"{args.duration:.1f} saniye boyunca maskeleme yapılacak... (İptal: Ctrl+C)\n")
+        print(f"Masking active for {args.duration:.1f} seconds... (Press Ctrl+C to stop)\n")
     else:
-        print("Maskeleme çalışıyor... Durdurmak için Ctrl+C tuşlarına basın.\n")
+        print("Masking active... Press Ctrl+C to stop.\n")
 
     def _handle_sigint(signum: int, frame: object) -> None:
-        print("\nDurduruluyor...")
+        print("\nStopping...")
         player.stop()
 
     prev_sigint = signal.signal(signal.SIGINT, _handle_sigint)
@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, prev_sigint)
 
     elapsed = time.monotonic() - t0
-    print(f"Koruma tamamlandı. Süre: {elapsed:.1f} sn | Üretilen benzersiz blok: {chunks}")
+    print(f"Protection stopped. Duration: {elapsed:.1f} s | Unique blocks generated: {chunks}")
     return 0
 
 

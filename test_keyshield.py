@@ -13,7 +13,7 @@ class TestKeyShieldAudio(unittest.TestCase):
         a = synth.generate_pcm_int16(0.5)
         b = synth.generate_pcm_int16(0.5)
         self.assertEqual(len(a), len(b))
-        self.assertNotEqual(a, b, "Maskeleme blokları tekrar etmemelidir.")
+        self.assertNotEqual(a, b, "Masking blocks must never repeat.")
 
     def test_all_modes_and_profiles_produce_valid_audio(self) -> None:
         for mode in ("hybrid", "decoy", "noise"):
@@ -43,11 +43,11 @@ class TestKeyShieldAudio(unittest.TestCase):
                 self.assertAlmostEqual(wf.getnframes() / 44100, 2.5, places=2)
 
             report = analyze_wav(wav_path)
-            self.assertEqual(report.clipped_samples, 0, "Yumuşak sınırlayıcı kırpılmayı engellemelidir.")
-            self.assertGreater(report.rms_dbfs, -40.0, "Maskeleme sinyali yeterince güçlü olmalıdır.")
+            self.assertEqual(report.clipped_samples, 0, "Soft limiter must prevent digital clipping.")
+            self.assertGreater(report.rms_dbfs, -40.0, "Masking signal must remain audible.")
             self.assertLessEqual(report.peak_dbfs, 0.0)
-            # Energy should cover keystroke click & mid bands meaningfully
-            self.assertGreater(report.band_percentages["tik_2000_6000Hz"], 5.0)
+            # Energy should cover the keystroke click band meaningfully
+            self.assertGreater(report.band_percentages["click_2000_6000Hz"], 5.0)
 
     def test_invalid_config_rejected(self) -> None:
         with self.assertRaises(ValueError):

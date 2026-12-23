@@ -57,7 +57,7 @@ def analyze_wav(wav_path: str) -> AnalysisReport:
         raw = wf.readframes(n_frames)
 
     if sampwidth != 2:
-        raise ValueError("Yalnızca 16-bit PCM WAV dosyaları desteklenir.")
+        raise ValueError("Only 16-bit PCM WAV files are supported.")
 
     samples = array.array("h")
     samples.frombytes(raw)
@@ -93,10 +93,10 @@ def analyze_wav(wav_path: str) -> AnalysisReport:
 
     # Probe representative frequencies across keystroke-critical bands
     band_freqs = {
-        "govde_200_500Hz": [220, 300, 380, 460],
-        "orta_500_2000Hz": [600, 900, 1250, 1750],
-        "tik_2000_6000Hz": [2300, 3100, 4200, 5400],
-        "ust_6000_9000Hz": [6500, 7500, 8500],
+        "body_200_500Hz": [220, 300, 380, 460],
+        "mid_500_2000Hz": [600, 900, 1250, 1750],
+        "click_2000_6000Hz": [2300, 3100, 4200, 5400],
+        "upper_6000_9000Hz": [6500, 7500, 8500],
     }
 
     # Windowed Goertzel across short blocks captures transient keystroke energy accurately
@@ -136,15 +136,15 @@ def analyze_wav(wav_path: str) -> AnalysisReport:
 
 def format_report(report: AnalysisReport) -> str:
     lines = [
-        f"Süre            : {report.duration_s:.2f} sn ({report.sample_rate} Hz, {report.channels} kanal)",
-        f"RMS Seviyesi    : {report.rms_dbfs:.2f} dBFS",
-        f"Tepe (Peak)     : {report.peak_dbfs:.2f} dBFS",
-        f"Crest Faktörü   : {report.crest_factor_db:.2f} dB",
-        f"Kırpılan Örnek  : {report.clipped_samples}",
-        "Frekans Bandı Enerji Dağılımı:",
-        f"  - Gövde / Thock (200–500 Hz)   : %{report.band_percentages['govde_200_500Hz']:.1f}",
-        f"  - Orta Bant     (500–2000 Hz)  : %{report.band_percentages['orta_500_2000Hz']:.1f}",
-        f"  - Tuş Tıkı      (2000–6000 Hz) : %{report.band_percentages['tik_2000_6000Hz']:.1f}",
-        f"  - Üst Harmonik  (6000–9000 Hz) : %{report.band_percentages['ust_6000_9000Hz']:.1f}",
+        f"Duration        : {report.duration_s:.2f} s ({report.sample_rate} Hz, {report.channels} ch)",
+        f"RMS Level       : {report.rms_dbfs:.2f} dBFS",
+        f"Peak Level      : {report.peak_dbfs:.2f} dBFS",
+        f"Crest Factor    : {report.crest_factor_db:.2f} dB",
+        f"Clipped Samples : {report.clipped_samples}",
+        "Frequency Band Energy Distribution:",
+        f"  - Body / Thock (200-500 Hz)   : {report.band_percentages['body_200_500Hz']:.1f}%",
+        f"  - Mid Band     (500-2000 Hz)  : {report.band_percentages['mid_500_2000Hz']:.1f}%",
+        f"  - Key Click    (2000-6000 Hz) : {report.band_percentages['click_2000_6000Hz']:.1f}%",
+        f"  - Upper Harm.  (6000-9000 Hz) : {report.band_percentages['upper_6000_9000Hz']:.1f}%",
     ]
     return "\n".join(lines)

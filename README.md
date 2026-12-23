@@ -1,66 +1,147 @@
 # KeyShield Audio
 
-Yapay zeka modellerinin klavye tuş seslerinden (akustik yan kanal saldırıları / *acoustic side-channel attacks*) şifre veya metin tahmin etmesini zorlaştıran, **sıfır bağımlılıklı** (yalnızca Python 3 standart kütüphanesi kullanan) gerçek zamanlı akustik maskeleme aracı.
+**Stop AI models from reading your passwords by ear.**
 
-## Nasıl Çalışır?
+[![CI](https://github.com/omrcooking/keyshield-audio/actions/workflows/ci.yml/badge.svg)](https://github.com/omrcooking/keyshield-audio/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#quick-start)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-1. **Tekrar Etmeyen Pembe Gürültü Tabanı (`520–8200 Hz`)**: Tuş vuruşlarının yoğunlaştığı frekans bandında gürültü tabanını yükseltir. Yavaş genlik modülasyonu ve kriptografik rastgelelik (`secrets.SystemRandom`) kullandığı için sabit döngü çıkarma (*template subtraction*) saldırılarına karşı dayanıklıdır.
-2. **Prosedürel Sahte Tuş Sesleri**: Gerçek klavye seslerine benzeyen basma (*press*) ve bırakma (*release*) darbelerini rastgele zamanlama, perde ve stereo konumlandırmayla üretir. Mel-spektrogram sınıflandırıcıları ve tuşlar arası zamanlama (*inter-keystroke timing*) analizini yanıltır.
-3. **Sıfır Keylogger Riski**: Gerçek klavye girişlerinizi **kesinlikle okumaz, kancalamaz veya kaydetmez.**
-4. **Çift Tamponlu (Double-Buffered) Canlı Çalma**: Her ses bloğu çalınırken bir sonraki benzersiz blok arka planda hazırlanır.
+> **KeyShield Audio** is a zero-dependency Python defense tool that generates **non-repeating, CSPRNG-randomized masking audio** (band-shaped pink noise + procedural decoy keystrokes) to disrupt deep-learning acoustic side-channel attacks on keyboards.
+>
+> **Zero keylogger risk:** KeyShield **never** reads, hooks, or logs your real keystrokes.
 
-## Dosyalar
+---
 
-- `keyshield.py` — Ana komut satırı arayüzü (CLI)
-- `synth.py` — Saf Python pembe gürültü ve sahte klavye sesi sentezleyicisi
-- `player.py` — Çapraz platform ses oynatıcı (`sounddevice`, `winsound`, `afplay`, `pw-play`, `paplay`, `aplay`, `ffplay`, `play`)
-- `analyze.py` — Goertzel tabanlı frekans bandı ve kırpılma (*clipping*) analizörü
-- `test_keyshield.py` — Birim testleri
+## Why This Exists
 
-## Kullanım
+Modern deep-learning classifiers trained on keyboard recordings can recover typed characters and passwords from nearby smartphones or video-call microphones with startling accuracy — exploiting both **spectral signatures** (Mel-spectrogram features of each keycap) and **inter-keystroke timing**.
+
+Simply looping a static white-noise WAV file isn't enough:
+- Attackers can subtract a repeating template (**template subtraction**).
+- Flat white noise is harsh to human ears and wastes energy outside the keystroke transient bands.
+
+**KeyShield Audio** takes a principled acoustic approach:
+1. **Non-Repeating CSPRNG Synthesis** — Every chunk is generated fresh with `secrets.SystemRandom`, with gentle amplitude modulation so no static template can be subtracted.
+2. **Band-Shaped Pink Noise (`520–8200 Hz`)** — Raises the noise floor where keycap impacts and switch clicks actually carry distinguishing energy.
+3. **Procedural Decoy Keystrokes** — Synthesizes realistic **press + release** transients across `mechanical`, `laptop`, `membrane`, or `mixed` profiles with bursty timing and stereo panning to confuse both spectrogram classifiers and onset/timing detectors.
+4. **Double-Buffered Playback** — Pre-generates the next unique audio chunk in the background while the current chunk plays, eliminating gaps across native backends (`sounddevice`, `winsound`, `afplay`, `pw-play`, `paplay`, `aplay`, `ffplay`, `play`).
+
+---
+
+## Quick Start
+
+No `pip install` needed — **pure Python 3.10+ standard library**.
 
 ```bash
-# Varsayılan hibrit koruma (pembe gürültü + sahte tuş sesleri)
-python3 keyshield.py
+git clone https://github.com/omrcooking/keyshield-audio.git
+cd keyshield-audio
 
-# Şifre girerken Enter ile açıp kapatma modu
+# Start default hybrid protection (pink noise + decoy keystrokes)
+python3 keyshield.py
+```
+
+Or install it as a CLI command (`keyshield`):
+
+```bash
+pip install .
+keyshield --interactive
+```
+
+### Common Workflows
+
+```bash
+# Toggle protection on/off with Enter before typing a password
 python3 keyshield.py --interactive
 
-# Yüksek yoğunluklu koruma, 15 saniye
+# High-intensity protection for 15 seconds
 python3 keyshield.py --intensity high --duration 15
 
-# Sadece sahte laptop klavye sesleri (görüşme sırasında daha doğal)
+# Decoy laptop keystrokes only (blends in naturally on calls)
 python3 keyshield.py --mode decoy --profile laptop
 
-# Sistemdeki kullanılabilir ses motorlarını listele
+# Check available native audio backends on your system
 python3 keyshield.py --list-backends
 
-# Hoparlörsüz ortamda WAV dosyası üretip frekans dağılımını analiz et
+# Export a sample WAV and print its frequency-band analysis
 python3 keyshield.py --export mask.wav --duration 10 --intensity high --analyze
 ```
 
-### Parametreler
+---
 
-| Seçenek | Değerler | Varsayılan | Açıklama |
+## Options
+
+| Flag | Values | Default | Description |
 |---|---|---|---|
-| `--mode` | `hybrid`, `decoy`, `noise` | `hybrid` | Maskeleme stratejisi |
-| `--profile` | `mixed`, `mechanical`, `laptop`, `membrane` | `mixed` | Sahte klavye ses karakteri |
-| `--intensity` | `low`, `medium`, `high`, `paranoid` | `medium` | Gürültü ve sahte tık yoğunluğu |
-| `--volume` | `0.0` – `1.0` | `0.70` | Çıkış ses seviyesi |
-| `--duration` | saniye | süresiz | Çalışma süresi |
-| `--interactive` | bayrak | kapalı | Enter ile anlık aç/kapat |
-| `--export` | dosya yolu | — | WAV dosyası olarak kaydet |
-| `--analyze` | bayrak | kapalı | Frekans bandı ve RMS raporu göster |
+| `--mode` | `hybrid`, `decoy`, `noise` | `hybrid` | Masking strategy |
+| `--profile` | `mixed`, `mechanical`, `laptop`, `membrane` | `mixed` | Synthetic decoy keyboard profile |
+| `--intensity` | `low`, `medium`, `high`, `paranoid` | `medium` | Noise floor & decoy click density |
+| `--volume` | `0.0` – `1.0` | `0.70` | Output volume |
+| `--duration` | seconds | infinite | Stop automatically after N seconds |
+| `--sample-rate` | `22050`, `44100`, `48000` | `44100` | Audio sample rate in Hz |
+| `--mono` | flag | off | Output mono instead of stereo |
+| `--backend` | string | auto | Force a specific playback backend |
+| `--interactive` | flag | off | Press Enter to toggle protection on/off |
+| `--export` | path | — | Write audio to a WAV file instead of playing |
+| `--analyze` | flag | off | Print Goertzel frequency-band analysis report |
+| `--analyze-file` | path | — | Analyze any existing 16-bit PCM WAV file |
 
-## Test
+---
+
+## Measured Acoustic Profile
+
+Sample output from `python3 keyshield.py --export sample.wav --duration 4 --intensity high --mode hybrid --analyze`:
+
+| Metric | Measured Value |
+|---|---|
+| RMS Level | `-25.81 dBFS` |
+| Peak Level | `-4.72 dBFS` |
+| Crest Factor | `21.08 dB` |
+| Clipped Samples | `0` (soft `tanh` limiter) |
+| Body / Thock (`200–500 Hz`) | `52.8%` |
+| Mid Band (`500–2000 Hz`) | `27.9%` |
+| **Key Click (`2000–6000 Hz`)** | **`16.8%`** |
+| Upper Harmonics (`6000–9000 Hz`) | `2.5%` |
+
+---
+
+## Project Layout
+
+```text
+keyshield-audio/
+├── keyshield.py     # Main CLI entry point
+├── synth.py         # Pure-Python pink noise & procedural decoy keystroke synthesizer
+├── player.py        # Cross-platform double-buffered playback engine
+├── analyze.py       # Goertzel frequency-band & clipping analyzer
+├── test_keyshield.py# Unit test suite (non-repeatability, profiles, clipping)
+├── pyproject.toml   # Zero-dependency packaging metadata
+└── .github/workflows/ci.yml
+```
+
+## Running Tests
 
 ```bash
 python3 -m unittest -v test_keyshield.py
 ```
 
-## Ek Güvenlik Notları
+---
 
-Hiçbir akustik maskeleme tek başına %100 mutlak garanti vermez. En güçlü koruma için:
-- Hassas şifreleri bir **parola yöneticisinden otomatik doldurun** (klavyede hiç yazmayın).
-- Görüşmelerde (Zoom, Discord, Teams vb.) şifre yazarken **mikrofonu sessize alın**.
-- Bu aracı **hoparlör** açıkken kullanın; yalnızca kulaklıkla çalınırsa ortam mikrofonunu korumaz.
+## Threat Model & Honest Limitations
+
+KeyShield Audio raises the bar significantly against acoustic keystroke inference, **not** a silver bullet:
+- **Play through speakers, not headphones.** Audio played only in headphones does not mask what an external microphone hears.
+- **Mute your mic on calls** (Zoom, Teams, Discord) whenever typing passwords.
+- **Prefer a password manager with autofill** — the strongest acoustic defense is not typing the password at all.
+- KeyShield protects against **acoustic** side channels only; it does not protect against malware, shoulder surfing, or compromised OS input stacks.
+
+## Contributing
+
+Contributions are welcome! Ideas for high-impact PRs:
+- Empirical evaluation benchmarks against open-source acoustic keystroke classifiers
+- Optional system hotkey toggle without logging any keys
+- Real-time adaptive noise shaping tuned to ambient room profiles
+- Pre-built binaries / Homebrew tap
+
+## License
+
+Released under the [MIT License](LICENSE).

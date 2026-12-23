@@ -113,15 +113,15 @@ class AcousticMaskSynthesizer:
     def __init__(self, config: SynthConfig | None = None) -> None:
         self.config = config or SynthConfig()
         if not 0.0 <= self.config.volume <= 1.0:
-            raise ValueError("volume 0.0 ile 1.0 arasında olmalıdır.")
+            raise ValueError("volume must be between 0.0 and 1.0.")
         if self.config.channels not in (1, 2):
-            raise ValueError("channels 1 (mono) veya 2 (stereo) olmalıdır.")
+            raise ValueError("channels must be 1 (mono) or 2 (stereo).")
         if self.config.mode not in ("hybrid", "decoy", "noise"):
-            raise ValueError(f"Geçersiz mod: {self.config.mode}")
+            raise ValueError(f"Invalid mode: {self.config.mode}")
         if self.config.profile not in ("mixed", "mechanical", "laptop", "membrane"):
-            raise ValueError(f"Geçersiz profil: {self.config.profile}")
+            raise ValueError(f"Invalid profile: {self.config.profile}")
         if self.config.intensity not in INTENSITY_PRESETS:
-            raise ValueError(f"Geçersiz yoğunluk: {self.config.intensity}")
+            raise ValueError(f"Invalid intensity: {self.config.intensity}")
 
         self._rng = secrets.SystemRandom()
         sr = self.config.sample_rate
@@ -269,7 +269,7 @@ class AcousticMaskSynthesizer:
     def generate_pcm_int16(self, duration_seconds: float) -> bytes:
         """Generates a freshly randomized, non-repeating 16-bit PCM byte buffer."""
         if duration_seconds <= 0:
-            raise ValueError("duration_seconds pozitif olmalıdır.")
+            raise ValueError("duration_seconds must be positive.")
 
         sr = self.config.sample_rate
         n_frames = int(sr * duration_seconds)
@@ -338,7 +338,7 @@ class AcousticMaskSynthesizer:
     def export_wav(self, output_path: str, duration_seconds: float, chunk_seconds: float = 2.0) -> str:
         """Writes a freshly generated masking WAV file in memory-friendly chunks."""
         if duration_seconds <= 0:
-            raise ValueError("duration_seconds pozitif olmalıdır.")
+            raise ValueError("duration_seconds must be positive.")
 
         remaining = duration_seconds
         with wave.open(output_path, "wb") as wf:
