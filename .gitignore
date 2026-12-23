@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.wav
+.DS_Store
