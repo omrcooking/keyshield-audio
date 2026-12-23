@@ -226,6 +226,11 @@ class MaskPlayer:
                 while self._current_proc.poll() is None:
                     if self._stop_event.wait(0.05):
                         self._current_proc.terminate()
+                        try:
+                            self._current_proc.wait(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            self._current_proc.kill()
+                            self._current_proc.wait(timeout=2.0)
                         break
 
                 if worker is not None:
