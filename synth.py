@@ -16,7 +16,7 @@ import struct
 import wave
 from typing import Literal
 
-Mode = Literal["hybrid", "decoy", "noise"]
+Mode = Literal["hybrid", "decoy", "noise", "anti-ai"]
 Profile = Literal["mixed", "mechanical", "laptop", "membrane"]
 Intensity = Literal["low", "medium", "high", "paranoid"]
 
@@ -116,7 +116,7 @@ class AcousticMaskSynthesizer:
             raise ValueError("volume must be between 0.0 and 1.0.")
         if self.config.channels not in (1, 2):
             raise ValueError("channels must be 1 (mono) or 2 (stereo).")
-        if self.config.mode not in ("hybrid", "decoy", "noise"):
+        if self.config.mode not in ("hybrid", "decoy", "noise", "anti-ai"):
             raise ValueError(f"Invalid mode: {self.config.mode}")
         if self.config.profile not in ("mixed", "mechanical", "laptop", "membrane"):
             raise ValueError(f"Invalid profile: {self.config.profile}")
@@ -131,7 +131,14 @@ class AcousticMaskSynthesizer:
         self._hp_r = OnePoleHighPass(520.0, sr)
         self._lp_l = OnePoleLowPass(8200.0, sr)
         self._lp_r = OnePoleLowPass(8200.0, sr)
+        # Low-mid chassis/thock masking band (120-520 Hz) blocks onset band-pass isolation
+        self._low_hp_l = OnePoleHighPass(120.0, sr)
+        self._low_hp_r = OnePoleHighPass(120.0, sr)
+        self._low_lp_l = OnePoleLowPass(520.0, sr)
+        self._low_lp_r = OnePoleLowPass(520.0, sr)
         self._phase_drift = 0.0
+        self._band_drift_a = 0.0
+        self._band_drift_b = 0.0
         self._prev_wl = 0.0
         self._prev_wr = 0.0
 
@@ -215,34 +222,87 @@ class AcousticMaskSynthesizer:
 
         return out
 
-    def _add_keystroke_events(self, left: list[float], right: list[float], gain: float, cps: float) -> None:
+    def _apply_micro_room_reflection(self, wave_buf: list[float]) -> list[float]:
+        sr = self.config.sample_rate
+        delay_samples = max(1, int(sr * self._rng.uniform(0.004, 0.018)))
+        decay = self._rng.uniform(0.18, 0.34)
+        tail = min(delay_samples, int(sr * 0.020))
+        out = wave_buf + [0.0] * tail
+        for i in range(delay_samples, len(out)):
+            out[i] += out[i - delay_samples] * decay
+        return out
+
+    def _synthesize_spacebar_thud(self) -> list[float]:
+        sr = self.config.sample_rate
+        rng = self._rng
+        dur_ms = rng.uniform(35.0, 62.0)
+        n_samples = max(128, int(sr * dur_ms / 1000.0))
+        body_freq = rng.uniform(115.0, 215.0)
+        rattle_freq = rng.uniform(1400.0, 2900.0)
+        body_decay = rng.uniform(55.0, 95.0)
+        rattle_decay = rng.uniform(180.0, 320.0)
+        amp = rng.uniform(0.55, 0.90)
+        phase_a = rng.uniform(0.0, math.tau)
+        phase_b = rng.uniform(0.0, math.tau)
+        out = [0.0] * n_samples
+        for i in range(n_samples):
+            t = i / sr
+            attack = 1.0 - math.exp(-t * 2200.0)
+            white = rng.uniform(-1.0, 1.0)
+            body = attack * math.exp(-t * body_decay) * math.sin(math.tau * body_freq * t + phase_a)
+            rattle = attack * math.exp(-t * rattle_decay) * (
+                0.5 * math.sin(math.tau * rattle_freq * t + phase_b) + 0.5 * white
+            )
+            out[i] = (0.72 * body + 0.28 * rattle) * amp
+        return out
+
+    def _add_keystroke_events(
+        self,
+        left: list[float],
+        right: list[float],
+        gain: float,
+        cps: float,
+        anti_ai: bool = False,
+    ) -> None:
         sr = self.config.sample_rate
         n_frames = len(left)
         rng = self._rng
         pos = int(rng.uniform(0, sr * 0.12))
 
         while pos < n_frames:
-            # Mix exponential intervals with occasional rapid bursts to confuse timing analysis
             mean_gap = 1.0 / max(0.5, cps)
-            if rng.random() < 0.22:
-                gap_s = rng.uniform(0.025, 0.085)
+            if rng.random() < (0.35 if anti_ai else 0.22):
+                gap_s = rng.uniform(0.015, 0.075)
             else:
                 gap_s = rng.expovariate(1.0 / mean_gap)
-                gap_s = max(0.02, min(gap_s, 0.65))
+                gap_s = max(0.015, min(gap_s, 0.28 if anti_ai else 0.65))
 
             profile = self._pick_profile()
-            pan = rng.uniform(-0.75, 0.75) if self.config.channels == 2 else 0.0
+            pan = rng.uniform(-0.80, 0.80) if self.config.channels == 2 else 0.0
             gain_l = gain * math.sqrt(0.5 * (1.0 - pan))
             gain_r = gain * math.sqrt(0.5 * (1.0 + pan))
 
-            press = self._synthesize_transient(profile, is_release=False)
+            if anti_ai and rng.random() < 0.18:
+                press = self._synthesize_spacebar_thud()
+            else:
+                press = self._synthesize_transient(profile, is_release=False)
+            if anti_ai:
+                press = self._apply_micro_room_reflection(press)
             self._mix_into(left, right, pos, press, gain_l, gain_r)
 
-            # Release event 55–140 ms later
             release_pos = pos + int(sr * rng.uniform(0.055, 0.140))
             if release_pos < n_frames and rng.random() < 0.85:
                 release = self._synthesize_transient(profile, is_release=True)
+                if anti_ai:
+                    release = self._apply_micro_room_reflection(release)
                 self._mix_into(left, right, release_pos, release, gain_l * 0.9, gain_r * 0.9)
+
+            if anti_ai and rng.random() < 0.30:
+                overlap_pos = pos + int(sr * rng.uniform(0.006, 0.032))
+                if overlap_pos < n_frames:
+                    ov = self._synthesize_transient(self._pick_profile(), is_release=False)
+                    ov = self._apply_micro_room_reflection(ov)
+                    self._mix_into(left, right, overlap_pos, ov, gain_l * 0.72, gain_r * 0.72)
 
             pos += int(gap_s * sr)
 
@@ -276,36 +336,69 @@ class AcousticMaskSynthesizer:
         channels = self.config.channels
         preset = INTENSITY_PRESETS[self.config.intensity]
         mode = self.config.mode
+        anti_ai = mode == "anti-ai"
         rng = self._rng
 
         left = [0.0] * n_frames
         right = [0.0] * n_frames if channels == 2 else left
 
-        # Layer 1: Band-shaped pink masking noise + presence shimmer (2–6 kHz)
-        if mode in ("hybrid", "noise"):
-            noise_gain = preset.noise_level * (1.25 if mode == "noise" else 1.0)
+        # Layer 1: Band-shaped pink masking noise + presence shimmer (2-6 kHz)
+        # In anti-ai mode, add non-stationary low-mid (120-520 Hz) drift masking.
+        if mode in ("hybrid", "noise", "anti-ai"):
+            if mode == "noise":
+                noise_gain = preset.noise_level * 1.25
+            elif anti_ai:
+                noise_gain = preset.noise_level * 1.15
+            else:
+                noise_gain = preset.noise_level
             drift_step = math.tau * rng.uniform(0.08, 0.22) / sr
+            band_step_a = math.tau * rng.uniform(0.35, 1.15) / sr
+            band_step_b = math.tau * rng.uniform(0.65, 1.85) / sr
+            shimmer_scale = 0.34 if anti_ai else 0.22
             for i in range(n_frames):
-                # Gentle amplitude modulation prevents stationary-noise subtraction
                 self._phase_drift += drift_step
-                mod = 0.85 + 0.15 * math.sin(self._phase_drift)
+                if anti_ai:
+                    self._band_drift_a += band_step_a
+                    self._band_drift_b += band_step_b
+                    mod = 0.72 + 0.28 * math.sin(self._phase_drift) * (0.65 + 0.35 * math.cos(self._band_drift_a))
+                else:
+                    mod = 0.85 + 0.15 * math.sin(self._phase_drift)
+
                 wl = rng.uniform(-1.0, 1.0)
-                shimmer_l = (wl - 0.55 * self._prev_wl) * 0.22
+                shimmer_l = (wl - 0.55 * self._prev_wl) * shimmer_scale
                 self._prev_wl = wl
-                sl = self._lp_l.process(self._hp_l.process(self._pink_l.process(wl) + shimmer_l))
+                pink_l = self._pink_l.process(wl)
+                sl = self._lp_l.process(self._hp_l.process(pink_l + shimmer_l))
+                if anti_ai:
+                    low_tilt = 0.55 + 0.45 * math.sin(self._band_drift_b)
+                    low_l = self._low_lp_l.process(self._low_hp_l.process(pink_l * 1.45))
+                    sl = sl * (0.85 + 0.25 * math.sin(self._band_drift_a)) + low_l * low_tilt
                 left[i] += sl * noise_gain * mod
+
                 if channels == 2:
                     wr = rng.uniform(-1.0, 1.0)
-                    shimmer_r = (wr - 0.55 * self._prev_wr) * 0.22
+                    shimmer_r = (wr - 0.55 * self._prev_wr) * shimmer_scale
                     self._prev_wr = wr
-                    sr_val = self._lp_r.process(self._hp_r.process(self._pink_r.process(wr) + shimmer_r))
+                    pink_r = self._pink_r.process(wr)
+                    sr_val = self._lp_r.process(self._hp_r.process(pink_r + shimmer_r))
+                    if anti_ai:
+                        low_tilt_r = 0.55 + 0.45 * math.cos(self._band_drift_b)
+                        low_r = self._low_lp_r.process(self._low_hp_r.process(pink_r * 1.45))
+                        sr_val = sr_val * (0.85 + 0.25 * math.cos(self._band_drift_a)) + low_r * low_tilt_r
                     right[i] += sr_val * noise_gain * mod
 
         # Layer 2: Procedural decoy keystrokes
-        if mode in ("hybrid", "decoy"):
-            decoy_gain = preset.decoy_level * (1.15 if mode == "decoy" else 1.0)
-            cps = preset.clicks_per_sec * (1.2 if mode == "decoy" else 1.0)
-            self._add_keystroke_events(left, right, decoy_gain, cps)
+        if mode in ("hybrid", "decoy", "anti-ai"):
+            if mode == "decoy":
+                decoy_gain = preset.decoy_level * 1.15
+                cps = preset.clicks_per_sec * 1.2
+            elif anti_ai:
+                decoy_gain = preset.decoy_level * 1.10
+                cps = preset.clicks_per_sec * 1.45
+            else:
+                decoy_gain = preset.decoy_level
+                cps = preset.clicks_per_sec
+            self._add_keystroke_events(left, right, decoy_gain, cps, anti_ai=anti_ai)
 
         # Tiny fade-in/out (8 ms) to avoid clicks between streamed chunks
         fade = min(int(sr * 0.008), n_frames // 4)

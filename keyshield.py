@@ -36,9 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("hybrid", "decoy", "noise"),
+        choices=("hybrid", "decoy", "noise", "anti-ai"),
         default="hybrid",
-        help="Masking mode: hybrid (pink noise + decoy clicks), decoy (decoy clicks only), noise (shaped noise only).",
+        help="Masking mode: hybrid (pink noise + decoy clicks), decoy (decoy only), noise (noise only), anti-ai (non-stationary multi-band + overlapping bursts vs multimodal/agentic AI).",
     )
     parser.add_argument(
         "--profile",

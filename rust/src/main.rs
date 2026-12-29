@@ -61,7 +61,7 @@ fn print_help() {
            keyshield [OPTIONS]\n\
          \n\
          OPTIONS:\n\
-           --mode <hybrid|decoy|noise>                 Masking mode (default: hybrid)\n\
+           --mode <hybrid|decoy|noise|anti-ai>         Masking mode (default: hybrid; use anti-ai vs multimodal AI)\n\
            --profile <mixed|mechanical|laptop|membrane> Synthetic keyboard profile (default: mixed)\n\
            --intensity <low|medium|high|paranoid>      Masking intensity preset (default: medium)\n\
            --volume <0.0-1.0>                          Output volume (default: 0.70)\n\
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn all_modes_and_profiles_produce_valid_audio() {
-        for mode in [Mode::Hybrid, Mode::Decoy, Mode::Noise] {
+        for mode in [Mode::Hybrid, Mode::Decoy, Mode::Noise, Mode::AntiAi] {
             for profile in [
                 Profile::Mixed,
                 Profile::Mechanical,
@@ -364,6 +364,29 @@ mod tests {
                 assert_eq!(pcm.len(), (22050.0 * 0.25) as usize * 2);
             }
         }
+    }
+
+    #[test]
+    fn anti_ai_mode_covers_full_keystroke_spectrum_without_clipping() {
+        let path = unique_temp_path("anti_ai.wav");
+        let mut synth = AcousticMaskSynthesizer::new(SynthConfig {
+            sample_rate: 44100,
+            channels: 2,
+            mode: Mode::AntiAi,
+            profile: Profile::Mixed,
+            intensity: Intensity::High,
+            volume: 0.80,
+        })
+        .unwrap();
+        synth.export_wav(&path, 3.0, 1.5).unwrap();
+        let report = analyze_wav(&path).unwrap();
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(report.clipped_samples, 0);
+        assert!(report.rms_dbfs > -32.0, "RMS too quiet: {}", report.rms_dbfs);
+        assert!(report.body_pct > 15.0, "Low-mid chassis band under-masked: {}%", report.body_pct);
+        assert!(report.mid_pct > 10.0, "Mid band under-masked: {}%", report.mid_pct);
+        assert!(report.click_pct > 5.0, "Click band under-masked: {}%", report.click_pct);
     }
 
     #[test]

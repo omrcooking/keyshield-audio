@@ -8,6 +8,7 @@ pub enum Mode {
     Hybrid,
     Decoy,
     Noise,
+    AntiAi,
 }
 
 impl Mode {
@@ -16,6 +17,7 @@ impl Mode {
             Self::Hybrid => "hybrid",
             Self::Decoy => "decoy",
             Self::Noise => "noise",
+            Self::AntiAi => "anti-ai",
         }
     }
 
@@ -24,7 +26,10 @@ impl Mode {
             "hybrid" => Ok(Self::Hybrid),
             "decoy" => Ok(Self::Decoy),
             "noise" => Ok(Self::Noise),
-            _ => Err(format!("Invalid mode: {s} (expected: hybrid, decoy, noise)")),
+            "anti-ai" => Ok(Self::AntiAi),
+            _ => Err(format!(
+                "Invalid mode: {s} (expected: hybrid, decoy, noise, anti-ai)"
+            )),
         }
     }
 }
@@ -333,7 +338,13 @@ pub struct AcousticMaskSynthesizer {
     hp_r: OnePoleHighPass,
     lp_l: OnePoleLowPass,
     lp_r: OnePoleLowPass,
+    low_hp_l: OnePoleHighPass,
+    low_hp_r: OnePoleHighPass,
+    low_lp_l: OnePoleLowPass,
+    low_lp_r: OnePoleLowPass,
     phase_drift: f64,
+    band_drift_a: f64,
+    band_drift_b: f64,
     prev_wl: f64,
     prev_wr: f64,
 }
@@ -351,7 +362,14 @@ impl AcousticMaskSynthesizer {
             hp_r: OnePoleHighPass::new(520.0, sr),
             lp_l: OnePoleLowPass::new(8200.0, sr),
             lp_r: OnePoleLowPass::new(8200.0, sr),
+            // Low-mid chassis/thock masking band (120-520 Hz) blocks onset band-pass isolation
+            low_hp_l: OnePoleHighPass::new(120.0, sr),
+            low_hp_r: OnePoleHighPass::new(120.0, sr),
+            low_lp_l: OnePoleLowPass::new(520.0, sr),
+            low_lp_r: OnePoleLowPass::new(520.0, sr),
             phase_drift: 0.0,
+            band_drift_a: 0.0,
+            band_drift_b: 0.0,
             prev_wl: 0.0,
             prev_wr: 0.0,
         })
@@ -479,12 +497,48 @@ impl AcousticMaskSynthesizer {
         }
     }
 
+    fn apply_micro_room_reflection(&mut self, wave: &mut Vec<f64>) {
+        let sr = self.config.sample_rate as f64;
+        let delay_samples = (sr * self.rng.uniform(0.004, 0.018)) as usize;
+        let decay = self.rng.uniform(0.18, 0.34);
+        let tail = delay_samples.min((sr * 0.020) as usize);
+        let orig_len = wave.len();
+        wave.resize(orig_len + tail, 0.0);
+        for i in delay_samples..wave.len() {
+            wave[i] += wave[i - delay_samples] * decay;
+        }
+    }
+
+    fn synthesize_spacebar_thud(&mut self) -> Vec<f64> {
+        let sr = self.config.sample_rate as f64;
+        let dur_ms = self.rng.uniform(35.0, 62.0);
+        let n_samples = ((sr * dur_ms / 1000.0) as usize).max(128);
+        let body_freq = self.rng.uniform(115.0, 215.0);
+        let rattle_freq = self.rng.uniform(1400.0, 2900.0);
+        let body_decay = self.rng.uniform(55.0, 95.0);
+        let rattle_decay = self.rng.uniform(180.0, 320.0);
+        let amp = self.rng.uniform(0.55, 0.90);
+        let phase_a = self.rng.uniform(0.0, TAU);
+        let phase_b = self.rng.uniform(0.0, TAU);
+        let mut out = vec![0.0; n_samples];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let t = i as f64 / sr;
+            let attack = 1.0 - (-t * 2200.0).exp();
+            let white = self.rng.uniform(-1.0, 1.0);
+            let body = attack * (-t * body_decay).exp() * (TAU * body_freq * t + phase_a).sin();
+            let rattle = attack * (-t * rattle_decay).exp() * (0.5 * (TAU * rattle_freq * t + phase_b).sin() + 0.5 * white);
+            *slot = (0.72 * body + 0.28 * rattle) * amp;
+        }
+        out
+    }
+
     fn add_keystroke_events(
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
         gain: f64,
         cps: f64,
+        anti_ai: bool,
     ) {
         let sr = self.config.sample_rate as f64;
         let channels = self.config.channels;
@@ -493,27 +547,38 @@ impl AcousticMaskSynthesizer {
 
         while pos < n_frames {
             let mean_gap = 1.0 / cps.max(0.5);
-            let gap_s = if self.rng.next_f64() < 0.22 {
-                self.rng.uniform(0.025, 0.085)
+            let gap_s = if self.rng.next_f64() < (if anti_ai { 0.35 } else { 0.22 }) {
+                self.rng.uniform(0.015, 0.075)
             } else {
-                self.rng.expovariate(1.0 / mean_gap).clamp(0.02, 0.65)
+                self.rng.expovariate(1.0 / mean_gap).clamp(0.015, if anti_ai { 0.28 } else { 0.65 })
             };
 
             let profile = self.pick_profile();
             let pan = if channels == 2 {
-                self.rng.uniform(-0.75, 0.75)
+                self.rng.uniform(-0.80, 0.80)
             } else {
                 0.0
             };
             let gain_l = gain * (0.5 * (1.0 - pan)).sqrt();
             let gain_r = gain * (0.5 * (1.0 + pan)).sqrt();
 
-            let press = self.synthesize_transient(profile, false);
+            let mut press = if anti_ai && self.rng.next_f64() < 0.18 {
+                // Inject decoy spacebar/Enter heavy thuds to mask word boundaries & key lengths
+                self.synthesize_spacebar_thud()
+            } else {
+                self.synthesize_transient(profile, false)
+            };
+            if anti_ai {
+                self.apply_micro_room_reflection(&mut press);
+            }
             Self::mix_into(channels, left, right, pos, &press, gain_l, gain_r);
 
             let release_pos = pos + (sr * self.rng.uniform(0.055, 0.140)) as usize;
             if release_pos < n_frames && self.rng.next_f64() < 0.85 {
-                let release = self.synthesize_transient(profile, true);
+                let mut release = self.synthesize_transient(profile, true);
+                if anti_ai {
+                    self.apply_micro_room_reflection(&mut release);
+                }
                 Self::mix_into(
                     channels,
                     left,
@@ -523,6 +588,17 @@ impl AcousticMaskSynthesizer {
                     gain_l * 0.9,
                     gain_r * 0.9,
                 );
+            }
+
+            // Anti-AI mode: occasionally inject an overlapping simultaneous decoy click
+            if anti_ai && self.rng.next_f64() < 0.30 {
+                let overlap_pos = pos.saturating_add((sr * self.rng.uniform(0.006, 0.032)) as usize);
+                if overlap_pos < n_frames {
+                    let ov_profile = self.pick_profile();
+                    let mut ov = self.synthesize_transient(ov_profile, false);
+                    self.apply_micro_room_reflection(&mut ov);
+                    Self::mix_into(channels, left, right, overlap_pos, &ov, gain_l * 0.72, gain_r * 0.72);
+                }
             }
 
             pos = pos.saturating_add((gap_s * sr) as usize);
@@ -542,6 +618,7 @@ impl AcousticMaskSynthesizer {
         let channels = self.config.channels;
         let (noise_level, decoy_level, cps_base) = self.config.intensity.params();
         let mode = self.config.mode;
+        let anti_ai = mode == Mode::AntiAi;
 
         let mut left = vec![0.0; n_frames];
         let mut right = if channels == 2 {
@@ -551,34 +628,68 @@ impl AcousticMaskSynthesizer {
         };
 
         // Layer 1: Band-shaped pink masking noise + presence shimmer (2-6 kHz)
-        if matches!(mode, Mode::Hybrid | Mode::Noise) {
-            let noise_gain = noise_level * if mode == Mode::Noise { 1.25 } else { 1.0 };
+        // In AntiAi mode, add non-stationary low-mid (120-520 Hz) drift masking to defeat
+        // agentic spectral-gating / band-pass onset isolation scripts.
+        if matches!(mode, Mode::Hybrid | Mode::Noise | Mode::AntiAi) {
+            let noise_gain = noise_level * match mode {
+                Mode::Noise => 1.25,
+                Mode::AntiAi => 1.15,
+                _ => 1.0,
+            };
             let drift_step = TAU * self.rng.uniform(0.08, 0.22) / sr;
+            let band_step_a = TAU * self.rng.uniform(0.35, 1.15) / sr;
+            let band_step_b = TAU * self.rng.uniform(0.65, 1.85) / sr;
             for i in 0..n_frames {
                 self.phase_drift += drift_step;
-                let mod_amp = 0.85 + 0.15 * self.phase_drift.sin();
+                let mod_amp = if anti_ai {
+                    self.band_drift_a += band_step_a;
+                    self.band_drift_b += band_step_b;
+                    0.72 + 0.28 * self.phase_drift.sin() * (0.65 + 0.35 * self.band_drift_a.cos())
+                } else {
+                    0.85 + 0.15 * self.phase_drift.sin()
+                };
+
                 let wl = self.rng.uniform(-1.0, 1.0);
-                let shimmer_l = (wl - 0.55 * self.prev_wl) * 0.22;
+                let shimmer_l = (wl - 0.55 * self.prev_wl) * if anti_ai { 0.34 } else { 0.22 };
                 self.prev_wl = wl;
-                let sl = self.lp_l.process(self.hp_l.process(self.pink_l.process(wl) + shimmer_l));
+                let pink_l = self.pink_l.process(wl);
+                let mut sl = self.lp_l.process(self.hp_l.process(pink_l + shimmer_l));
+                if anti_ai {
+                    let low_tilt = 0.55 + 0.45 * self.band_drift_b.sin();
+                    let low_l = self.low_lp_l.process(self.low_hp_l.process(pink_l * 1.45));
+                    sl = sl * (0.85 + 0.25 * self.band_drift_a.sin()) + low_l * low_tilt;
+                }
                 left[i] += sl * noise_gain * mod_amp;
+
                 if channels == 2 {
                     let wr = self.rng.uniform(-1.0, 1.0);
-                    let shimmer_r = (wr - 0.55 * self.prev_wr) * 0.22;
+                    let shimmer_r = (wr - 0.55 * self.prev_wr) * if anti_ai { 0.34 } else { 0.22 };
                     self.prev_wr = wr;
-                    let sr_val = self
-                        .lp_r
-                        .process(self.hp_r.process(self.pink_r.process(wr) + shimmer_r));
+                    let pink_r = self.pink_r.process(wr);
+                    let mut sr_val = self.lp_r.process(self.hp_r.process(pink_r + shimmer_r));
+                    if anti_ai {
+                        let low_tilt_r = 0.55 + 0.45 * self.band_drift_b.cos();
+                        let low_r = self.low_lp_r.process(self.low_hp_r.process(pink_r * 1.45));
+                        sr_val = sr_val * (0.85 + 0.25 * self.band_drift_a.cos()) + low_r * low_tilt_r;
+                    }
                     right[i] += sr_val * noise_gain * mod_amp;
                 }
             }
         }
 
         // Layer 2: Procedural decoy keystrokes
-        if matches!(mode, Mode::Hybrid | Mode::Decoy) {
-            let decoy_gain = decoy_level * if mode == Mode::Decoy { 1.15 } else { 1.0 };
-            let cps = cps_base * if mode == Mode::Decoy { 1.2 } else { 1.0 };
-            self.add_keystroke_events(&mut left, &mut right, decoy_gain, cps);
+        if matches!(mode, Mode::Hybrid | Mode::Decoy | Mode::AntiAi) {
+            let decoy_gain = decoy_level * match mode {
+                Mode::Decoy => 1.15,
+                Mode::AntiAi => 1.10,
+                _ => 1.0,
+            };
+            let cps = cps_base * match mode {
+                Mode::Decoy => 1.2,
+                Mode::AntiAi => 1.45,
+                _ => 1.0,
+            };
+            self.add_keystroke_events(&mut left, &mut right, decoy_gain, cps, anti_ai);
         }
 
         // 8 ms fade-in/out to prevent clicks between streamed chunks

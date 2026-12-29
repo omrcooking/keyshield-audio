@@ -24,13 +24,33 @@ class TestKeyShieldAudio(unittest.TestCase):
         self.assertNotEqual(a, b, "Masking blocks must never repeat.")
 
     def test_all_modes_and_profiles_produce_valid_audio(self) -> None:
-        for mode in ("hybrid", "decoy", "noise"):
+        for mode in ("hybrid", "decoy", "noise", "anti-ai"):
             for profile in ("mixed", "mechanical", "laptop", "membrane"):
                 cfg = SynthConfig(sample_rate=22050, channels=1, mode=mode, profile=profile, intensity="high")
                 synth = AcousticMaskSynthesizer(cfg)
                 pcm = synth.generate_pcm_int16(0.25)
                 expected_bytes = int(22050 * 0.25) * 2
                 self.assertEqual(len(pcm), expected_bytes)
+
+    def test_anti_ai_broadband_coverage(self) -> None:
+        cfg = SynthConfig(
+            sample_rate=44100,
+            channels=2,
+            mode="anti-ai",
+            profile="mixed",
+            intensity="high",
+            volume=0.80,
+        )
+        synth = AcousticMaskSynthesizer(cfg)
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = os.path.join(tmp, "anti_ai.wav")
+            synth.export_wav(wav_path, duration_seconds=2.0, chunk_seconds=1.0)
+            report = analyze_wav(wav_path)
+            self.assertEqual(report.clipped_samples, 0)
+            self.assertGreater(report.rms_dbfs, -32.0)
+            self.assertGreater(report.band_percentages["body_200_500Hz"], 15.0)
+            self.assertGreater(report.band_percentages["mid_500_2000Hz"], 10.0)
+            self.assertGreater(report.band_percentages["click_2000_6000Hz"], 5.0)
 
     def test_export_and_analyze_no_clipping(self) -> None:
         cfg = SynthConfig(

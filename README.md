@@ -88,7 +88,7 @@ python3 keyshield.py --export mask.wav --duration 10 --intensity high --analyze
 
 | Flag | Values | Default | Description |
 |---|---|---|---|
-| `--mode` | `hybrid`, `decoy`, `noise` | `hybrid` | Masking strategy |
+| `--mode` | `hybrid`, `decoy`, `noise`, **`anti-ai`** | `hybrid` | Masking strategy (`anti-ai` adds non-stationary `120–520 Hz` + `520–8200 Hz` drifting masking, overlapping decoy bursts, spacebar thuds & micro-room reflections) |
 | `--profile` | `mixed`, `mechanical`, `laptop`, `membrane` | `mixed` | Synthetic decoy keyboard profile |
 | `--intensity` | `low`, `medium`, `high`, `paranoid` | `medium` | Noise floor & decoy click density |
 | `--volume` | `0.0` – `1.0` | `0.70` | Output volume |
@@ -143,11 +143,22 @@ python3 -m unittest -v test_keyshield.py
 
 ## Threat Model & Honest Limitations
 
-KeyShield Audio raises the bar significantly against acoustic keystroke inference, **not** a silver bullet:
+### Defending Against Native-Audio / Agentic AI (e.g., GPT-6.3 Astra)
+In December 2026, multimodal models like **GPT-6.3 Astra** introduced direct audio-video perception combined with agentic code execution — meaning an attacker can run spectral-gating/band-pass filters in code, correlate keystroke onset timing, and apply language-model priors to infer typed text.
+
+Use **`--mode anti-ai`** to harden the acoustic channel against these techniques:
+- **Closes the `120–520 Hz` chassis/thock onset leak** (blocks band-pass onset isolation).
+- **Non-stationary dual-LFO spectral drift** (disrupts Wiener / spectral subtraction scripts).
+- **Overlapping decoy bursts + spacebar/Enter heavy thuds** (destroys timing clusters and word-boundary hints).
+- **Micro-room early reflections (`4–18 ms`)** (prevents decoy clicks from sounding unnaturally "dry" compared to real microphone audio).
+
+### What Acoustic Masking Cannot Stop
+KeyShield Audio raises the bar significantly against **acoustic** keystroke inference, **not** a silver bullet:
+- **Visual / camera side channels:** Models like GPT-6.3 Astra can also infer typing/PINs from video of your hands, thumbs, or pen movement. **Cover/disable your webcam** and keep your hands out of frame when entering secrets.
 - **Play through speakers, not headphones.** Audio played only in headphones does not mask what an external microphone hears.
 - **Mute your mic on calls** (Zoom, Teams, Discord) whenever typing passwords.
-- **Prefer a password manager with autofill** — the strongest acoustic defense is not typing the password at all.
-- KeyShield protects against **acoustic** side channels only; it does not protect against malware, shoulder surfing, or compromised OS input stacks.
+- **Prefer passkeys or a password manager with autofill** — the strongest defense is never typing predictable secrets at all.
+- KeyShield does not protect against malware, shoulder surfing, or compromised OS input stacks.
 
 ## Contributing
 
