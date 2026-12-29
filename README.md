@@ -97,6 +97,11 @@ python3 keyshield.py --export mask.wav --duration 10 --intensity high --analyze
 | `--mono` | flag | off | Output mono instead of stereo |
 | `--backend` | string | auto | Force a specific playback backend |
 | `--interactive` | flag | off | Press Enter to toggle protection on/off |
+| `--with-devices` | flag | off | In `--interactive` mode, also turn OFF mic + camera while shielding |
+| `--toggle` | flag | off | Toggle camera + microphone privacy shield OFF/ON (bind to a global hotkey) |
+| `--privacy-status` | flag | off | Print whether privacy shield is currently active |
+| `--install-shortcut` | flag | off | Print OS global hotkey setup instructions for `--toggle` |
+| `--dry-run` | flag | off | Simulate mic/camera toggle without changing OS devices |
 | `--export` | path | — | Write audio to a WAV file instead of playing |
 | `--analyze` | flag | off | Print Goertzel frequency-band analysis report |
 | `--analyze-file` | path | — | Analyze any existing 16-bit PCM WAV file |

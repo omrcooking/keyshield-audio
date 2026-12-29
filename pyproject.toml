@@ -44,4 +44,4 @@ Issues = "https://github.com/omrcooking/keyshield-audio/issues"
 keyshield = "keyshield:main"
 
 [tool.setuptools]
-py-modules = ["keyshield", "synth", "player", "analyze"]
+py-modules = ["keyshield", "synth", "player", "analyze", "guard"]

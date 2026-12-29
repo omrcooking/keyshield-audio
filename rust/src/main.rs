@@ -1,4 +1,5 @@
 mod analyze;
+mod guard;
 mod player;
 mod synth;
 
@@ -12,6 +13,7 @@ use std::thread;
 use std::time::Instant;
 
 use analyze::{analyze_wav, format_report};
+use guard::{default_state_path, engage_privacy, format_shortcut_guide, release_privacy, toggle_privacy, DeviceResult, PrivacyState};
 use player::{detect_backends, MaskPlayer};
 use synth::{AcousticMaskSynthesizer, Intensity, Mode, Profile, SynthConfig};
 
@@ -29,6 +31,11 @@ struct CliArgs {
     analyze: bool,
     analyze_file: Option<String>,
     interactive: bool,
+    with_devices: bool,
+    toggle: bool,
+    privacy_status: bool,
+    install_shortcut: bool,
+    dry_run: bool,
     help: bool,
 }
 
@@ -48,6 +55,11 @@ impl Default for CliArgs {
             analyze: false,
             analyze_file: None,
             interactive: false,
+            with_devices: false,
+            toggle: false,
+            privacy_status: false,
+            install_shortcut: false,
+            dry_run: false,
             help: false,
         }
     }
@@ -74,6 +86,11 @@ fn print_help() {
            --analyze                                   Print Goertzel frequency-band report after --export\n\
            --analyze-file <path.wav>                   Analyze an existing 16-bit PCM WAV file and exit\n\
            --interactive                               Press Enter to toggle masking on/off\n\
+           --with-devices                              In --interactive mode, also turn off mic + camera\n\
+           --toggle                                    Toggle camera + mic privacy shield OFF/ON\n\
+           --privacy-status                            Show whether privacy shield is currently active\n\
+           --install-shortcut                          Print OS global shortcut setup guide for --toggle\n\
+           --dry-run                                   Simulate mic/camera toggle safely\n\
            -h, --help                                  Show this help message and exit\n\
          \n\
          PRIVACY:\n\
@@ -136,6 +153,11 @@ fn parse_args(raw: &[String]) -> Result<CliArgs, String> {
                 parsed.analyze_file = Some(next_value(raw, &mut i, "--analyze-file")?.to_string())
             }
             "--interactive" => parsed.interactive = true,
+            "--with-devices" => parsed.with_devices = true,
+            "--toggle" => parsed.toggle = true,
+            "--privacy-status" => parsed.privacy_status = true,
+            "--install-shortcut" => parsed.install_shortcut = true,
+            "--dry-run" => parsed.dry_run = true,
             other => return Err(format!("Unknown argument: {other} (try --help)")),
         }
         i += 1;
@@ -174,15 +196,32 @@ fn print_banner(config: &SynthConfig, backend: Option<&str>) {
     println!();
 }
 
-fn run_interactive(config: SynthConfig, backend: Option<&str>) -> Result<(), String> {
+fn print_device_results(results: &[DeviceResult]) {
+    for r in results {
+        let tag = if r.ok { "OK" } else { "SKIP" };
+        println!("  [{tag}] {}: {}", r.device, r.message);
+    }
+}
+
+fn run_interactive(
+    config: SynthConfig,
+    backend: Option<&str>,
+    with_devices: bool,
+    dry_run: bool,
+) -> Result<(), String> {
     // Fail fast if no audio backend exists so we never falsely report shield ON
     let probe = MaskPlayer::new(backend, 1.8)?;
     let resolved_backend = probe.backend.clone();
 
     print_banner(&config, Some(&resolved_backend));
+    if with_devices {
+        println!("Device guard : Microphone + camera will turn OFF while shield is ON.\n");
+    }
     println!("Controls: [Enter] = Toggle masking on/off | [q + Enter] = Quit\n");
 
     let stdin = io::stdin();
+    let state_path = default_state_path();
+    let mut devices_engaged = false;
     let mut active: Option<(Arc<std::sync::atomic::AtomicBool>, thread::JoinHandle<Result<usize, String>>)> = None;
 
     loop {
@@ -211,8 +250,18 @@ fn run_interactive(config: SynthConfig, backend: Option<&str>) -> Result<(), Str
         if let Some((stop_flag, handle)) = active.take() {
             stop_flag.store(true, Ordering::Relaxed);
             let _ = handle.join();
+            if devices_engaged {
+                let (_, res) = release_privacy(&state_path, Some(dry_run))?;
+                print_device_results(&res);
+                devices_engaged = false;
+            }
             println!("  -> Acoustic masking stopped.");
         } else {
+            if with_devices {
+                let (_, res) = engage_privacy(dry_run, &state_path)?;
+                print_device_results(&res);
+                devices_engaged = true;
+            }
             let player = MaskPlayer::new(Some(&resolved_backend), 1.8)?;
             let stop_flag = player.stop_handle();
             let cfg_clone = config.clone();
@@ -226,6 +275,11 @@ fn run_interactive(config: SynthConfig, backend: Option<&str>) -> Result<(), Str
         stop_flag.store(true, Ordering::Relaxed);
         let _ = handle.join();
     }
+    if devices_engaged {
+        if let Ok((_, res)) = release_privacy(&state_path, Some(dry_run)) {
+            print_device_results(&res);
+        }
+    }
 
     println!("KeyShield Audio closed.");
     Ok(())
@@ -237,6 +291,32 @@ fn run() -> Result<(), String> {
 
     if args.help {
         print_help();
+        return Ok(());
+    }
+
+    if args.install_shortcut {
+        println!("{}", format_shortcut_guide());
+        return Ok(());
+    }
+
+    if args.privacy_status {
+        let st = PrivacyState::load(&default_state_path());
+        if st.active {
+            println!("Privacy shield: ACTIVE (mic/camera OFF)");
+        } else {
+            println!("Privacy shield: INACTIVE (normal)");
+        }
+        return Ok(());
+    }
+
+    if args.toggle {
+        let (st, results) = toggle_privacy(args.dry_run, &default_state_path())?;
+        if st.active {
+            println!("Privacy Shield: ON (password-entry mode — devices turned OFF)");
+        } else {
+            println!("Privacy Shield: OFF (devices restored)");
+        }
+        print_device_results(&results);
         return Ok(());
     }
 
@@ -283,7 +363,12 @@ fn run() -> Result<(), String> {
     }
 
     if args.interactive {
-        return run_interactive(config, args.backend.as_deref());
+        return run_interactive(
+            config,
+            args.backend.as_deref(),
+            args.with_devices,
+            args.dry_run,
+        );
     }
 
     let player = MaskPlayer::new(args.backend.as_deref(), 1.8)?;
@@ -499,5 +584,32 @@ mod tests {
         env::set_var("PATH", orig_path);
         let _ = fs::remove_dir_all(&dir);
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn privacy_toggle_cycle_and_shortcut_guide() {
+        let state_path = unique_temp_path("privacy_state.txt");
+        let _ = fs::remove_file(&state_path);
+
+        // 1st toggle turns privacy shield ON (mic + camera OFF)
+        let (st1, res1) = toggle_privacy(true, &state_path).unwrap();
+        assert!(st1.active);
+        assert_eq!(res1.len(), 2);
+        assert!(res1.iter().all(|r| r.ok));
+        assert!(PrivacyState::load(&state_path).active);
+
+        // 2nd toggle turns privacy shield OFF (mic + camera restored)
+        let (st2, res2) = toggle_privacy(true, &state_path).unwrap();
+        assert!(!st2.active);
+        assert!(res2.iter().all(|r| r.ok));
+        assert!(!PrivacyState::load(&state_path).active);
+
+        let _ = fs::remove_file(&state_path);
+
+        let guide = format_shortcut_guide();
+        assert!(guide.contains("--toggle"));
+        assert!(guide.contains("GNOME"));
+        assert!(guide.contains("macOS"));
+        assert!(guide.contains("AutoHotkey"));
     }
 }

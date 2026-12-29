@@ -15,6 +15,14 @@ import sys
 import time
 
 from analyze import analyze_wav, format_report
+from guard import (
+    DEFAULT_STATE_FILE,
+    PrivacyState,
+    engage_privacy,
+    format_shortcut_guide,
+    release_privacy,
+    toggle_privacy,
+)
 from player import MaskPlayer, detect_backends
 from synth import AcousticMaskSynthesizer, SynthConfig
 
@@ -109,6 +117,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Toggle acoustic masking on/off by pressing Enter before typing sensitive input.",
     )
+    parser.add_argument(
+        "--with-devices",
+        action="store_true",
+        help="In --interactive mode, also mute microphone and disable camera while shielding.",
+    )
+    parser.add_argument(
+        "--toggle",
+        action="store_true",
+        help="Toggle camera + microphone privacy shield OFF/ON (bind to a global shortcut like Ctrl+Alt+P).",
+    )
+    parser.add_argument(
+        "--privacy-status",
+        action="store_true",
+        help="Show whether the camera + microphone privacy shield is currently active.",
+    )
+    parser.add_argument(
+        "--install-shortcut",
+        action="store_true",
+        help="Print OS global hotkey setup instructions for --toggle (GNOME, KDE, macOS, Windows).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simulate microphone/camera toggle without changing real OS device states.",
+    )
     return parser
 
 
@@ -125,7 +158,18 @@ def _print_banner(config: SynthConfig, backend: str | None = None) -> None:
     print()
 
 
-def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int:
+def _print_device_results(results: list[object]) -> None:
+    for r in results:
+        tag = "OK" if r.ok else "SKIP"
+        print(f"  [{tag}] {r.device}: {r.message}")
+
+
+def _run_interactive(
+    synth: AcousticMaskSynthesizer,
+    backend: str | None,
+    with_devices: bool = False,
+    dry_run: bool = False,
+) -> int:
     import threading
 
     # Fail fast if no audio backend is available so we never falsely report shield ON
@@ -133,10 +177,13 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
     resolved_backend = probe_player.backend
 
     _print_banner(synth.config, resolved_backend)
+    if with_devices:
+        print("Device guard : Microphone + camera will turn OFF while shield is ON.\n")
     print("Controls: [Enter] = Toggle masking on/off | [q + Enter] = Quit\n")
 
     active_player: MaskPlayer | None = None
     active_thread: threading.Thread | None = None
+    devices_engaged = False
 
     try:
         while True:
@@ -146,6 +193,10 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
                 break
 
             if active_player is None:
+                if with_devices:
+                    _, results = engage_privacy(dry_run=dry_run)
+                    _print_device_results(results)
+                    devices_engaged = True
                 active_player = MaskPlayer(synth, backend=resolved_backend)
                 active_thread = threading.Thread(target=active_player.run, daemon=True)
                 active_thread.start()
@@ -156,6 +207,10 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
                     active_thread.join(timeout=3.0)
                 active_player = None
                 active_thread = None
+                if devices_engaged:
+                    _, results = release_privacy(dry_run=dry_run)
+                    _print_device_results(results)
+                    devices_engaged = False
                 print("  -> Acoustic masking stopped.")
     except (KeyboardInterrupt, EOFError):
         print()
@@ -164,6 +219,9 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
             active_player.stop()
             if active_thread is not None:
                 active_thread.join(timeout=3.0)
+        if devices_engaged:
+            _, results = release_privacy(dry_run=dry_run)
+            _print_device_results(results)
 
     print("KeyShield Audio closed.")
     return 0
@@ -172,6 +230,24 @@ def _run_interactive(synth: AcousticMaskSynthesizer, backend: str | None) -> int
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.install_shortcut:
+        print(format_shortcut_guide())
+        return 0
+
+    if args.privacy_status:
+        st = PrivacyState.load(DEFAULT_STATE_FILE)
+        print("Privacy shield: ACTIVE (mic/camera OFF)" if st.active else "Privacy shield: INACTIVE (normal)")
+        return 0
+
+    if args.toggle:
+        st, results = toggle_privacy(dry_run=args.dry_run)
+        if st.active:
+            print("Privacy Shield: ON (password-entry mode — devices turned OFF)")
+        else:
+            print("Privacy Shield: OFF (devices restored)")
+        _print_device_results(results)
+        return 0
 
     if args.list_backends:
         backends = detect_backends()
@@ -224,7 +300,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.interactive:
         try:
-            return _run_interactive(synth, args.backend)
+            return _run_interactive(
+                synth,
+                args.backend,
+                with_devices=args.with_devices,
+                dry_run=args.dry_run,
+            )
         except RuntimeError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1

@@ -180,6 +180,34 @@ class TestKeyShieldAudio(unittest.TestCase):
             rc = keyshield.main(["--interactive"])
             self.assertEqual(rc, 1)
 
+    def test_privacy_toggle_cycle_and_shortcut_guide(self) -> None:
+        from pathlib import Path
+        import guard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+
+            # First toggle engages privacy shield (mic + camera OFF)
+            st1, res1 = guard.toggle_privacy(dry_run=True, state_path=state_path)
+            self.assertTrue(st1.active)
+            self.assertEqual(len(res1), 2)
+            self.assertTrue(all(r.ok for r in res1))
+
+            # Reloaded state stays active
+            loaded = guard.PrivacyState.load(state_path)
+            self.assertTrue(loaded.active)
+
+            # Second toggle restores privacy shield (mic + camera ON)
+            st2, res2 = guard.toggle_privacy(dry_run=True, state_path=state_path)
+            self.assertFalse(st2.active)
+            self.assertTrue(all(r.ok for r in res2))
+
+            guide = guard.format_shortcut_guide()
+            self.assertIn("--toggle", guide)
+            self.assertIn("GNOME", guide)
+            self.assertIn("macOS", guide)
+            self.assertIn("AutoHotkey", guide)
+
 
 if __name__ == "__main__":
     unittest.main()
